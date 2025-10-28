@@ -1,0 +1,38 @@
+services:
+  agent-gateway:
+    build:
+      context: ./agent-gateway
+    ports:
+      - "8080:8080"
+    depends_on: 
+      internal-api-service:
+        condition: service_started
+    environment:
+      - INTERNAL_API_URL=http://internal-api-service:5001
+      - OLLAMA_HOST=http://ollama:11434
+    command: python app.py
+
+  internal-api-service:
+    build:
+      context: ./internal-api-service
+    depends_on:
+      - database-admin-service
+    environment:
+      - DB_ADMIN_URL=http://database-admin-service:5002
+
+  database-admin-service:
+    build:
+      context: ./database-admin-service
+
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ollama_data:

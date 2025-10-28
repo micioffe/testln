@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Agent Gateway</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f4f7f6;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            width: 100%;
+            max-width: 700px;
+            background-color: #ffffff;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            height: 90vh; /* Increased height */
+        }
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+            margin: 24px 0;
+            font-weight: 600;
+        }
+        #model-status-container {
+            text-align: center;
+            margin-bottom: 20px;
+            font-size: 0.9em;
+            color: #888;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 20px;
+        }
+        #model-status {
+            font-weight: bold;
+        }
+        .status-ready { color: #28a745; } /* Green */
+        .status-downloading { color: #007bff; } /* Blue */
+        .status-initializing { color: #ffc107; } /* Yellow */
+        .status-loading { color: #ffc107; } /* Yellow (FIX) */
+        .status-error { color: #dc3545; } /* Red */
+        
+        #model-manager {
+            padding: 0 20px 20px 20px;
+            font-size: 0.9em;
+            display: flex;
+            gap: 10px;
+            border-bottom: 1px solid #eee;
+        }
+        #model-manager input {
+            flex-grow: 1;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            padding: 8px 12px;
+        }
+        #model-manager button {
+            padding: 8px 16px;
+            background-color: #6c757d;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: background-color 0.2s;
+        }
+        #model-manager button:hover {
+            background-color: #5a6268;
+        }
+        #model-message {
+            text-align: center;
+            font-size: 0.8em;
+            color: #888;
+            padding-top: 5px;
+            min-height: 1.2em;
+        }
+        
+        #chat-box {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .message {
+            margin-bottom: 16px;
+            padding: 10px 14px;
+            border-radius: 8px;
+            max-width: 80%;
+            line-height: 1.5;
+            word-wrap: break-word;
+        }
+        .message.user {
+            background-color: #007bff;
+            color: white;
+            margin-left: auto;
+            border-bottom-right-radius: 0;
+        }
+        .message.agent {
+            background-color: #e9ecef;
+            color: #333;
+            margin-right: auto;
+            border-bottom-left-radius: 0;
+        }
+        .message.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            margin-right: auto;
+        }
+        #prompt-form {
+            display: flex;
+            padding: 20px;
+            border-top: 1px solid #eee;
+            background-color: #f9f9f9;
+        }
+        #prompt-input {
+            flex-grow: 1;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            padding: 12px;
+            font-size: 1em;
+            margin-right: 10px;
+        }
+        #prompt-form button {
+            padding: 12px 20px;
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1em;
+            font-weight: 500;
+            transition: background-color 0.2s;
+        }
+        #prompt-form button:hover {
+            background-color: #0056b3;
+        }
+        #prompt-form button:disabled {
+            background-color: #a0a0a0;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>AI Agent Gateway</h1>
+        
+        <div id="model-status-container">
+            Model: <strong id="model-name">{{ model_name }}</strong> | Status: <span id="model-status" class="status-initializing">{{ model_status }}</span>
+        </div>
+
+        <form id="model-manager">
+            <input type="text" id="model-pull-input" placeholder="Download new model (e.g., llama3:8b)">
+            <button type="submit">Pull Model</button>
+        </form>
+        <div id="model-message"></div>
+
+        <div id="chat-box">
+            <div class="message agent">
+                Hello! How can I assist you today? Please wait for the model status to be "Ready".
+            </div>
+        </div>
+        
+        <form id="prompt-form">
+            <input type="text" id="prompt-input" placeholder="Ask the agent..." autocomplete="off">
+            <button type="submit">Send</button>
+        </form>
+    </div>
+
+    <script>
+        const modelNameEl = document.getElementById('model-name');
+        const modelStatusEl = document.getElementById('model-status');
+        const modelMessageEl = document.getElementById('model-message');
+        const promptButton = document.getElementById('prompt-form').querySelector('button');
+
+        // 1. Poll for model status
+        const statusPoller = setInterval(async () => {
+            try {
+                const response = await fetch('/api/status');
+                const data = await response.json();
+                
+                modelNameEl.textContent = data.name;
+                modelStatusEl.textContent = data.status;
+                
+                // Update status color
+                modelStatusEl.className = `status-${data.status.toLowerCase()}`;
+                
+                // Disable/enable chat
+                if (data.status === 'Ready') {
+                    promptButton.disabled = false;
+                    modelMessageEl.textContent = '';
+                } else {
+                    promptButton.disabled = true;
+                    if (data.status === 'Error') {
+                        modelMessageEl.textContent = `Error: ${data.error}`;
+                    } else {
+                        modelMessageEl.textContent = `Model is ${data.status.toLowerCase()}, please wait...`;
+                    }
+                }
+                
+            } catch (error) {
+                console.error('Status poll error:', error);
+                modelStatusEl.textContent = 'Error';
+                modelStatusEl.className = 'status-error';
+                modelMessageEl.textContent = 'Cannot connect to server for status updates.';
+            }
+        }, 3000); // Poll every 3 seconds
+
+        // 2. Handle new model pull
+        document.getElementById('model-manager').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const input = document.getElementById('model-pull-input');
+            const model_name = input.value.trim();
+            if (!model_name) return;
+
+            modelMessageEl.textContent = `Sending pull request for ${model_name}...`;
+            
+            try {
+                const response = await fetch('/api/pull_model', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model_name: model_name })
+                });
+                
+                const data = await response.json();
+
+                if (response.ok) {
+                    modelMessageEl.textContent = data.message;
+                    input.value = '';
+                } else {
+                    modelMessageEl.textContent = `Error: ${data.error}`;
+                }
+            } catch (error) {
+                console.error('Pull model error:', error);
+                modelMessageEl.textContent = 'Error sending pull request.';
+            }
+        });
+
+        // 3. Handle chat form submission
+        document.getElementById('prompt-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const form = e.target;
+            const input = document.getElementById('prompt-input');
+            const button = form.querySelector('button');
+            
+            const prompt = input.value.trim();
+            if (!prompt) return;
+
+            // Disable form and show user message
+            input.value = '';
+            button.disabled = true;
+            addMessage(prompt, 'user');
+
+            try {
+                const response = await fetch('/ask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt: prompt })
+                });
+
+                const data = await response.json();
+
+                if (response.status === 503) {
+                    addMessage(`Error: ${data.error}`, 'error');
+                } else if (!response.ok) {
+                    throw new Error(data.error || `HTTP error! status: ${response.status}`);
+                } else {
+                    if (data.response) {
+                        addMessage(data.response, 'agent');
+                    } else if (data.error) {
+                        addMessage(`Error: ${data.error}`, 'error');
+                    }
+                }
+
+            } catch (error) {
+                console.error('Fetch error:', error);
+                addMessage(`Error: Could not connect to the agent. ${error.message}`, 'error');
+            } finally {
+                // Re-enable form (if model is still ready)
+                if (modelStatusEl.textContent === 'Ready') {
+                    button.disabled = false;
+                }
+                input.focus();
+            }
+        });
+
+        function addMessage(text, type) {
+            const chatBox = document.getElementById('chat-box');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}`;
+            
+            // Sanitize text to prevent XSS
+            const textNode = document.createTextNode(text);
+            messageDiv.appendChild(textNode);
+            
+            chatBox.appendChild(messageDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+    </script>
+</body>
+</html>
